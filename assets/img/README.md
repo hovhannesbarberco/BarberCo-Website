@@ -14,9 +14,9 @@ The **main logo** is the full round badge. Its square cream corners are removed:
 | `og-image.jpg` | 1200×630 social share image: the badge on brand green |
 | `favicon-32.png`, `apple-touch-icon.png`, `../../favicon.ico` | Browser and home-screen icons, made from the monogram |
 
-## Photo slots (TODO: real photos needed)
+## Photo slots (TODO: more photos needed)
 
-No photos have been supplied yet. Each slot shows a branded placeholder (green with a faint badge watermark) until a photo is added.
+The About photo is in place. Each remaining slot shows a branded placeholder (green with a faint badge watermark) until a photo is added.
 
 To add one:
 1. Export the photo as JPG or WebP (around 1600px on the long side, under 300 KB).
@@ -26,7 +26,7 @@ To add one:
 
 | Slot (`data-slot`) | Page | Shape | Suggested photo |
 |---|---|---|---|
-| `about-portrait` | index.html, About | Tall, 4:5 (arched top) | Hovhannes at work, or a portrait |
+| `about-portrait` | index.html, About | Tall, 4:5 (arched top) | **Done:** `about-portrait-480/960.webp`, cropped from "Image 1 - Edited.jpg" in the Content folder |
 | `band-shop` | index.html, statement band | Wide, 16:9 or wider (dark overlay is applied) | The shop interior, the chair, or tools laid out |
 | `gallery-01` | index.html, Gallery | Tall (wide on mobile) | Best recent cut |
 | `gallery-02` | index.html, Gallery | Square-ish | Recent cut |
