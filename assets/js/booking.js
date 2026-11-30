@@ -118,7 +118,14 @@
     var timer = setTimeout(function () { abort.abort(); }, timeoutMs);
     return fetch(url, Object.assign({ signal: abort.signal, cache: "no-store" }, options))
       .then(function (res) {
-        return res.json().then(function (data) { return { ok: res.ok, data: data || {} }; });
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          data = data || {};
+          // Vercel's firewall can stop a request before it reaches our API. Its answer doesn't
+          // look like ours, but it means this request didn't book anything.
+          var blocked = { 403: "rejected", 429: "rate_limited" }[res.status];
+          if (blocked && typeof data.error !== "string") data = { error: blocked };
+          return { ok: res.ok, data: data };
+        });
       })
       .finally(function () { clearTimeout(timer); });
   }
@@ -554,6 +561,9 @@
     } else if (!retrying && error === "rate_limited") {
       forgetAttempt();
       showAlert(ui.formAlert, ["Too many tries. Wait a few minutes, or call ", phoneLink(), " to book."]);
+    } else if (!retrying && error === "phone_limit") {
+      forgetAttempt();
+      showAlert(ui.formAlert, ["To book more appointments with this number, please call ", phoneLink(), "."]);
     } else if (!retrying && (error === "unavailable" || error === "rejected")) {
       forgetAttempt();
       showAlert(ui.formAlert, [

@@ -6,19 +6,41 @@
  * retry:     true when the page didn't get a clear answer and is sending the same request again.
  * extra:     a hidden field people never see. If it's filled in, it was probably a bot.
  *
- * Errors: invalid (with `fields`), slot_taken, rate_limited, rejected, unavailable (nothing
- * was booked), unconfirmed (it might have been booked, so retry the same request).
+ * Errors: invalid (with `fields`), slot_taken, rate_limited, phone_limit, rejected, unavailable
+ * (nothing was booked), unconfirmed (it might have been booked, so retry the same request).
  */
-import { isSameSite, json, overLimit } from "../_lib/http.mjs";
+import { createCounter, isSameSite, json, overLimit } from "../_lib/http.mjs";
 import { SERVICE_IDS } from "../_lib/shop.mjs";
 import { isConnected } from "../_lib/square.mjs";
 import { createBooking, createCustomer, findBooking, findCustomer, findSlot } from "../_lib/bookings.mjs";
 
 const MAX_BODY = 4000;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const LINK = /https?:\/\/|www\./i;
+const HIDDEN = /[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu; // control and text-direction characters
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
+/*
+ * Limits on fake bookings. Each one counts different bookings, so "Try again" isn't counted
+ * twice. The shop limits cover everyone together. One barber has at most 19 half-hour times
+ * a day, so real customers shouldn't reach them. If they do, they can still book on Square or call.
+ */
+const PER_PHONE_A_DAY = 5;
+const PER_SHOP_AN_HOUR = 15;
+const PER_SHOP_A_DAY = 40;
+const phoneBookings = createCounter();
+const shopBookings = createCounter();
+
+function shopLimitReached(attempt) {
+  const over = shopBookings("hour", PER_SHOP_AN_HOUR, HOUR, attempt) || shopBookings("day", PER_SHOP_A_DAY, DAY, attempt);
+  if (over) console.error("book: shop limit reached, possible fake bookings");
+  return over;
+}
 
 function clean(value, max) {
-  return typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max).trim() : "";
+  return typeof value === "string" ? value.replace(HIDDEN, " ").replace(/\s+/g, " ").trim().slice(0, max).trim() : "";
 }
 
 /** US/Canada numbers with or without the 1, or an international number starting with +. */
@@ -53,7 +75,8 @@ export async function POST(request) {
     return json(403, { error: "rejected" });
   }
   if (!isConnected()) return json(503, { error: "unavailable" });
-  if (overLimit(request, "book", 8, 10 * 60 * 1000)) return json(429, { error: "rate_limited" });
+  if (overLimit(request, "book", 8, HOUR / 6)) return json(429, { error: "rate_limited" });
+  if (Number(request.headers.get("content-length")) > MAX_BODY * 4) return json(413, { error: "invalid" });
 
   let input;
   try {
@@ -75,22 +98,28 @@ export async function POST(request) {
   const who = { name: clean(input.name, 100), phone: normalizePhone(input.phone), email: clean(input.email, 254) };
   const note = clean(input.note, 500);
   const fields = {};
-  if (who.name.length < 2) fields.name = "Enter your name.";
+  if (who.name.length < 2 || LINK.test(who.name)) fields.name = "Enter your name.";
   if (!who.phone) fields.phone = "Enter a valid phone number, with area code.";
   if (who.email && !EMAIL.test(who.email)) fields.email = "Check your email address, or leave it blank.";
+  if (LINK.test(note)) fields.note = "Please leave out links.";
   if (Object.keys(fields).length) return json(400, { error: "invalid", fields });
+
+  const attempt = JSON.stringify([requestId, service, startMs, who.phone]);
+  if (phoneBookings(who.phone, PER_PHONE_A_DAY, DAY, attempt)) return json(429, { error: "phone_limit" });
 
   // On a retry, the first try may have gone through, so "unavailable" would be a guess.
   const retry = input.retry === true;
   let customer, slot;
   try {
     if (retry) {
+      if (shopLimitReached(attempt)) return json(503, { error: "unconfirmed" });
       customer = await findCustomer(who) || await createCustomer(who, requestId);
       const earlier = await findBooking(customer.id, service, startMs);
       if (earlier) return booked(earlier);
     }
     slot = startMs > Date.now() && await findSlot(service, startMs);
     if (!slot) return json(409, { error: "slot_taken" });
+    if (shopLimitReached(attempt)) return json(503, { error: "unavailable" });
     customer ||= await findCustomer(who) || await createCustomer(who, requestId);
   } catch (err) {
     return failed(err, retry);

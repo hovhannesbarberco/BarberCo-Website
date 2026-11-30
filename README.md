@@ -23,7 +23,7 @@ node tests/preview.mjs
 # then open http://localhost:3000/services?booking=test
 ```
 
-To see each problem message, type `taken`, `refused`, `unclear` or `pending` as the note when booking.
+To see each problem message, type `taken`, `refused`, `unclear`, `pending` or `firewall` as the note when booking.
 
 ## Hosting
 
@@ -36,6 +36,7 @@ Vercel uses these two files:
   - `cleanUrls: true`: serves `services.html` at `/services` and redirects `/services.html` there. Without it, every `/services` link is a 404 on Vercel.
   - `trailingSlash: false`: redirects `/services/` to `/services`. The pages use relative paths (`assets/...`, `data/...`), which would break at `/services/`.
   - `functions`: gives the booking API up to 60 seconds and includes `data/services.json` with it. The API only books services listed there.
+  - `headers`: security headers for the pages (see "Protection against abuse").
 - `.vercelignore`: keeps `CNAME`, `tests/` and the `.md` files off the published site.
 
 Never commit secrets such as a Square access token: this repo is public. They belong in Vercel's environment variables.
@@ -87,7 +88,24 @@ The site connects with OAuth, not a personal access token. On Square's free plan
 
 The refresh token doesn't expire. If the connection is ever removed in Square, delete `SQUARE_REFRESH_TOKEN`, redeploy and repeat steps 3 and 4. Errors are in the Vercel project's logs.
 
-The API has a basic limit on requests per visitor. For stronger protection against fake bookings, add a rate-limit rule for `/api/booking/book` in the Vercel Firewall (Hobby includes one).
+### Protection against abuse
+
+In the code:
+
+- **Each visitor:** 8 booking tries per 10 minutes and 60 calendar loads per minute. An IPv6 block (/64) counts as one visitor.
+- **Each phone number:** 5 bookings a day. After that, customers are asked to call.
+- **The whole shop:** 15 bookings an hour and 40 a day, plus 300 calendar searches a minute. After that, customers can book on Square or call. Change the booking limits at the top of `api/booking/book.mjs`.
+- **Bad requests:** requests from other websites, oversized requests, links in the name or note, and a hidden field only bots fill in are all refused.
+- **Pages:** the security headers in `vercel.json` limit which scripts can run, where the page can send data, and who can embed the site. If you change an inline script in the HTML, update its `sha256-` hash there too (a test checks this). New outside services must be added there as well.
+
+These limits are kept in memory for each server instance, so they aren't exact and they reset when the instance does. The Vercel Firewall rule works alongside them and stops repeat requests before they reach the code. Hobby includes one rate-limit rule. Its counts are kept per Vercel region. Set it up in the project's **Firewall**:
+
+1. Choose **Configure**, then **+ New Rule**. Name it `Booking limit`.
+2. **If** Request Path equals `/api/booking/book`, **and** Method equals `POST`.
+3. **Then** Rate Limit: Fixed Window, 600 seconds, 10 requests, key IP, action Too Many Requests (429).
+4. **Save Rule**, then **Review Changes** and **Publish**. No redeploy is needed.
+
+If fake bookings ever get through, remove the app's access in Square to stop booking through the API straight away. Then set `ONSITE_BOOKING` to `"off"` and push, so the Book buttons go back to Square. Changing only `ONSITE_BOOKING` hides the booking window, but the API still accepts bookings.
 
 ### Tests
 

@@ -4,7 +4,8 @@
  * then open http://localhost:3000/services?booking=test
  *
  * To see how problems look, type one of these as the note when booking:
- *   "taken", "refused", "unclear" (works on the second try) or "pending".
+ *   "taken", "refused", "unclear" (works on the second try), "pending" or "firewall"
+ *   (blocked by Vercel's firewall).
  */
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -40,6 +41,10 @@ square.intercept = ({ path, body }) => {
   return undefined;
 };
 
+// The same security headers as the live site.
+const { headers: [{ headers: siteHeaders }] } = JSON.parse(await readFile(join(ROOT, "vercel.json"), "utf8"));
+const pageHeaders = Object.fromEntries(siteHeaders.map(({ key, value }) => [key, value]));
+
 const routes = {
   "/api/booking/availability": await import("../api/booking/availability.mjs"),
   "/api/booking/book": await import("../api/booking/book.mjs")
@@ -53,6 +58,11 @@ createServer(async (req, res) => {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       await new Promise((resolve) => setTimeout(resolve, 600)); // about as slow as Square
+      if (/"note":"firewall"/.test(Buffer.concat(chunks))) {
+        res.writeHead(429, { "Content-Type": "text/plain" });
+        res.end("Too Many Requests");
+        return;
+      }
       const answer = await handler(new Request(url, {
         method: req.method, headers: req.headers, body: chunks.length ? Buffer.concat(chunks) : undefined
       }));
@@ -68,7 +78,7 @@ createServer(async (req, res) => {
     let data = await readFile(file);
     // Keep test visits out of the real Clarity data. Events still collect in window.clarity.q.
     if (extname(file) === ".html") data = data.toString().replace("https://www.clarity.ms/tag/", "/clarity-is-off/");
-    res.writeHead(200, { "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-store" });
+    res.writeHead(200, { ...pageHeaders, "Content-Type": TYPES[extname(file)] || "application/octet-stream", "Cache-Control": "no-store" });
     res.end(data);
   } catch {
     res.writeHead(404, { "Content-Type": "text/plain" });

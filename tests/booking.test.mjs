@@ -1,8 +1,10 @@
 /* Booking API tests, run against a pretend Square: node --test tests/booking.test.mjs */
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { installFakeSquare } from "./fake-square.mjs";
+import { clearLimits, visitorAddress } from "../api/_lib/http.mjs";
 import { SERVICE_IDS, addMonths, shopDate, shopMidnight } from "../api/_lib/shop.mjs";
 import { SCOPES } from "../api/_lib/square.mjs";
 import { monthTimes } from "../api/_lib/bookings.mjs";
@@ -23,6 +25,7 @@ beforeEach(() => {
   process.env.SQUARE_APPLICATION_SECRET = "sq0csp-fake";
   process.env.SQUARE_REFRESH_TOKEN = "fake-refresh-token";
   square = installFakeSquare();
+  clearLimits();
   visitor += 1; // a new visitor each test, so the limits don't carry over
   console.error = () => {};
 });
@@ -262,7 +265,10 @@ test("phone formats", async () => {
 test("bots, other websites and junk are rejected before Square is called", async () => {
   assert.equal((await postBooking(person({ extra: "spam" }))).body.error, "rejected");
   assert.equal((await postBooking(person(), { origin: "https://evil.example" })).status, 403);
+  assert.equal((await postBooking(person(), { "sec-fetch-site": "cross-site" })).status, 403);
   assert.equal((await postBooking(person(), { "content-type": "text/plain" })).status, 403);
+  clearLimits();
+  assert.equal((await postBooking(person(), { "content-length": "999999" })).status, 413);
   assert.equal((await postBooking("{nope")).status, 400);
   assert.equal((await postBooking("null")).status, 400);
   assert.equal((await postBooking(person({ note: "x".repeat(5000) }))).status, 400);
@@ -274,6 +280,84 @@ test("booking attempts are limited per visitor", async () => {
   let last;
   for (let i = 0; i < 9; i++) last = await postBooking(person({ extra: "spam" }));
   assert.equal(last.status, 429);
+});
+
+/** Each booking comes from a different visitor, so only the limit being tested applies. */
+const fromAnyone = (body, i) => postBooking(body, { "x-real-ip": `203.0.113.${i}`, "sec-fetch-site": "same-origin" });
+const otherPhone = (i) => `(818) 555-${String(1000 + i)}`;
+
+test("bookings are limited per phone number, and trying again doesn't count twice", async () => {
+  const first = person({ startAt: openTime(0) });
+  for (let i = 0; i < 4; i++) assert.equal((await fromAnyone({ ...first, retry: i > 0 }, i)).status, 200);
+  for (let i = 1; i < 5; i++) assert.equal((await fromAnyone(person({ startAt: openTime(0) }), 10 + i)).status, 200);
+  const calls = square.calls.length;
+  const blocked = await fromAnyone(person({ startAt: openTime(0), phone: "+1 818.555.0123" }), 20);
+  assert.deepEqual([blocked.status, blocked.body.error], [429, "phone_limit"]);
+  assert.equal(square.calls.length, calls);
+  assert.equal((await fromAnyone({ ...first, retry: true }, 21)).status, 200); // still gets its answer
+  assert.equal((await fromAnyone(person({ startAt: openTime(0), phone: otherPhone(0) }), 22)).status, 200);
+  assert.equal(square.bookings.length, 6);
+});
+
+test("the whole shop has a limit, whoever is booking, and 'retry' doesn't get around it", async () => {
+  for (let i = 0; i < 15; i++) {
+    assert.equal((await fromAnyone(person({ startAt: openTime(0), phone: otherPhone(i) }), i)).status, 200);
+  }
+  const [bookings, customers] = [square.bookings.length, square.customers.length];
+  const next = await fromAnyone(person({ startAt: openTime(0), phone: otherPhone(50) }), 50);
+  assert.deepEqual([next.status, next.body.error], [503, "unavailable"]);
+  const asRetry = await fromAnyone(person({ startAt: openTime(0), phone: otherPhone(51), retry: true }), 51);
+  assert.deepEqual([asRetry.status, asRetry.body.error], [503, "unconfirmed"]);
+  assert.deepEqual([square.bookings.length, square.customers.length], [bookings, customers]);
+});
+
+test("a time that's already taken doesn't use up the shop limit", async () => {
+  const taken = new Date(Date.now() - DAY).toISOString();
+  for (let i = 0; i < 20; i++) assert.equal((await fromAnyone(person({ startAt: taken, phone: otherPhone(i) }), i)).status, 409);
+  assert.equal((await fromAnyone(person({ phone: otherPhone(60) }), 60)).status, 200);
+});
+
+test("calendar searches are limited for all visitors together", async () => {
+  const load = (i) => availability(new Request(`${SITE}/api/booking/availability?service=${SERVICE}`, {
+    headers: headers({ "x-real-ip": `198.51.100.${i % 200}` })
+  }));
+  for (let i = 0; i < 300; i++) assert.equal((await load(i)).status, 200);
+  const calls = square.calls.length;
+  assert.equal((await load(300)).status, 503);
+  assert.equal(square.calls.length, calls);
+});
+
+test("links are refused, and hidden characters are removed", async () => {
+  const links = await postBooking(person({ name: "www.spam.example", note: "See https://spam.example" }));
+  assert.equal(links.status, 400);
+  assert.deepEqual(Object.keys(links.body.fields).sort(), ["name", "note"]);
+  assert.equal(square.calls.length, 0);
+  assert.equal((await postBooking(person({ note: "Low\u0000 fade \u202Eplease" }))).status, 200);
+  assert.equal(callsTo("POST /v2/bookings")[0].body.booking.customer_note, "Low fade please");
+});
+
+test("an IPv6 block counts as one visitor", () => {
+  const address = (ip) => visitorAddress(new Request(SITE, { headers: { "x-real-ip": ip } }));
+  assert.equal(address("203.0.113.9"), "203.0.113.9");
+  assert.equal(address("::ffff:203.0.113.9"), "203.0.113.9");
+  assert.equal(address("2001:db8:1:2:aaaa::1"), "2001:db8:1:2");
+  assert.equal(address("2001:0DB8:1:2:ffff:1:2:3"), "2001:db8:1:2");
+  assert.equal(address("2001:db8::5"), "2001:db8:0:0");
+  assert.notEqual(address("2001:db8:1:3::1"), address("2001:db8:1:2::1"));
+});
+
+test("the security policy allows exactly the inline scripts on the pages", () => {
+  const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
+  const policy = JSON.parse(read("vercel.json")).headers[0].headers
+    .find(({ key }) => key.startsWith("Content-Security-Policy")).value;
+  const used = new Set();
+  for (const page of ["index.html", "services.html"]) {
+    for (const [, attributes, code] of read(page).matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)) {
+      if (attributes.includes("src=") || attributes.includes("ld+json")) continue;
+      used.add(`'sha256-${createHash("sha256").update(code).digest("base64")}'`);
+    }
+  }
+  assert.deepEqual([...used].sort(), policy.match(/'sha256-[^']+'/g).sort());
 });
 
 test("a revoked token is replaced automatically", async () => {
