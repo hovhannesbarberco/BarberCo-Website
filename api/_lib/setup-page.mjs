@@ -1,4 +1,5 @@
 /* Plain page for the one-time Square connection (/api/square/connect and /callback). */
+import { settings } from "./square.mjs";
 
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (c) => ESCAPES[c]);
@@ -35,14 +36,26 @@ export function setupPage(status, title, body, headers = {}) {
 
 /** A page explaining why connecting isn't possible right now, or null if it is. */
 export function connectBlocked() {
-  const env = process.env;
-  if (env.SQUARE_REFRESH_TOKEN) {
+  const { appId, appSecret, refreshToken } = settings();
+  if (refreshToken) {
     return setupPage(403, "Square is already connected",
       "<p>To connect it again, delete <code>SQUARE_REFRESH_TOKEN</code> in Vercel and redeploy, then come back to this page.</p>");
   }
-  if (!env.SQUARE_APPLICATION_ID || !env.SQUARE_APPLICATION_SECRET) {
+  if (!appId || !appSecret) {
     return setupPage(503, "Not ready to connect yet",
       "<p>Add <code>SQUARE_APPLICATION_ID</code> and <code>SQUARE_APPLICATION_SECRET</code> in Vercel (Production) and redeploy, then come back to this page.</p>");
+  }
+  // Catch a mix-up (Sandbox values, or an access token instead of the secret) before anyone
+  // signs in. This only says which setting looks wrong, never its value.
+  const wrong = [
+    appId.startsWith("sq0idp-") ? "" :
+      "<p><code>SQUARE_APPLICATION_ID</code> isn't a Production application ID. It should start with <code>sq0idp-</code>.</p>",
+    appSecret.startsWith("sq0csp-") ? "" :
+      "<p><code>SQUARE_APPLICATION_SECRET</code> isn't a Production application secret. It should start with <code>sq0csp-</code>. An access token won't work here.</p>"
+  ].join("");
+  if (wrong) {
+    return setupPage(503, "Check the Square settings", wrong +
+      "<p>Copy both from the app's <strong>OAuth</strong> page in the Square Developer Console, with <strong>Production</strong> selected. Update them in Vercel and redeploy, then come back to this page.</p>");
   }
   return null;
 }

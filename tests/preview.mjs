@@ -19,8 +19,8 @@ const TYPES = {
   ".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".ico": "image/x-icon"
 };
 
-process.env.SQUARE_APPLICATION_ID = "fake-id";
-process.env.SQUARE_APPLICATION_SECRET = "fake-secret";
+process.env.SQUARE_APPLICATION_ID = "sq0idp-fake";
+process.env.SQUARE_APPLICATION_SECRET = "sq0csp-fake";
 process.env.SQUARE_REFRESH_TOKEN = "fake-refresh-token";
 
 const square = installFakeSquare();

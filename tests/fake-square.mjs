@@ -61,12 +61,12 @@ export function installFakeSquare(options = {}) {
 
   const routes = {
     "POST /oauth2/token": (body) => {
-      if (body.client_id !== process.env.SQUARE_APPLICATION_ID || body.client_secret !== process.env.SQUARE_APPLICATION_SECRET) {
-        return error(401, "UNAUTHORIZED");
+      if (body.client_id !== "sq0idp-fake" || body.client_secret !== "sq0csp-fake") {
+        return reply(401, { message: "Not Authorized", type: "service.not_authorized" });
       }
       const good = (body.grant_type === "authorization_code" && body.code === "good-code") ||
         (body.grant_type === "refresh_token" && body.refresh_token === "fake-refresh-token");
-      if (!good) return error(401, "UNAUTHORIZED");
+      if (!good) return reply(401, { message: `Invalid ${body.grant_type}: ${body.code || body.refresh_token}`, type: "fake.invalid" });
       const token = id("token-");
       const expires = Date.now() + (body.short_lived ? 1 : 30) * DAY;
       state.tokens.set(token, { scopes: body.scopes || ["EVERYTHING"], expires });

@@ -19,8 +19,8 @@ let square;
 let visitor = 0;
 
 beforeEach(() => {
-  process.env.SQUARE_APPLICATION_ID = "fake-id";
-  process.env.SQUARE_APPLICATION_SECRET = "fake-secret";
+  process.env.SQUARE_APPLICATION_ID = "sq0idp-fake";
+  process.env.SQUARE_APPLICATION_SECRET = "sq0csp-fake";
   process.env.SQUARE_REFRESH_TOKEN = "fake-refresh-token";
   square = installFakeSquare();
   visitor += 1; // a new visitor each test, so the limits don't carry over
@@ -291,24 +291,111 @@ test("without the Square settings, nothing is called", async () => {
 
 /* ---------- Connecting Square ---------- */
 
+const openConnect = (query = "") => connect(new Request(`${SITE}/api/square/connect${query}`, { headers: headers() }));
+
 test("connecting is switched off once Square is connected or before the app is set up", async () => {
-  assert.equal(connect().status, 403);
+  assert.equal((await openConnect()).status, 403);
   assert.equal((await callback(new Request(`${SITE}/api/square/callback?code=good-code`))).status, 403);
   delete process.env.SQUARE_REFRESH_TOKEN;
   delete process.env.SQUARE_APPLICATION_SECRET;
-  assert.equal(connect().status, 503);
+  assert.equal((await openConnect()).status, 503);
   assert.equal(square.calls.length, 0);
+});
+
+test("mixed-up Square settings are caught before signing in, without showing them", async () => {
+  delete process.env.SQUARE_REFRESH_TOKEN;
+  for (const [name, value] of [
+    ["SQUARE_APPLICATION_SECRET", "EAAA-an-access-token"],
+    ["SQUARE_APPLICATION_SECRET", "sandbox-sq0csb-fake"],
+    ["SQUARE_APPLICATION_ID", "sandbox-sq0idb-fake"]
+  ]) {
+    const good = process.env[name];
+    process.env[name] = value;
+    const res = await openConnect();
+    const text = await res.text();
+    assert.equal(res.status, 503);
+    assert.ok(text.includes(`${name}</code> isn't`));
+    assert.ok(!text.includes(value));
+    process.env[name] = good;
+  }
+  assert.equal(square.calls.length, 0);
+});
+
+test("spaces and line breaks around the Square settings are ignored", async () => {
+  process.env.SQUARE_APPLICATION_ID = " sq0idp-fake\n";
+  process.env.SQUARE_APPLICATION_SECRET = "sq0csp-fake\r\n";
+  delete process.env.SQUARE_REFRESH_TOKEN;
+  const start = await openConnect();
+  const target = new URL(start.headers.get("location"));
+  assert.equal(target.searchParams.get("client_id"), "sq0idp-fake");
+  const query = new URLSearchParams({ code: "good-code", state: target.searchParams.get("state") });
+  const res = await callback(new Request(`${SITE}/api/square/callback?${query}`, {
+    headers: { cookie: start.headers.get("set-cookie").split(";")[0] }
+  }));
+  assert.equal(res.status, 200);
+});
+
+test("a failed connection says which step failed and why, without secrets", async () => {
+  delete process.env.SQUARE_REFRESH_TOKEN;
+  const attempt = async () => {
+    const start = await openConnect();
+    const state = new URL(start.headers.get("location")).searchParams.get("state");
+    const res = await callback(new Request(`${SITE}/api/square/callback?${new URLSearchParams({ code: "good-code", state })}`, {
+      headers: { cookie: start.headers.get("set-cookie").split(";")[0] }
+    }));
+    assert.equal(res.status, 502);
+    return res.text();
+  };
+
+  process.env.SQUARE_APPLICATION_SECRET = "sq0csp-wrong";
+  const wrongSecret = await attempt();
+  assert.ok(wrongSecret.includes("Step 1 of 4"));
+  assert.ok(wrongSecret.includes("/oauth2/token 401: service.not_authorized Not Authorized"));
+  assert.ok(!wrongSecret.includes("sq0csp-wrong"));
+
+  process.env.SQUARE_APPLICATION_SECRET = "sq0csp-fake";
+  square.intercept = ({ body }) => body?.grant_type === "refresh_token" && { status: 401, errors: [{ code: "UNAUTHORIZED" }] };
+  const limited = await attempt();
+  assert.ok(limited.includes("Step 2 of 4"));
+  assert.ok(!limited.includes("fake-refresh-token"));
+});
+
+test("the app ID and secret can be checked without signing in", async () => {
+  assert.equal((await openConnect("?check")).status, 403); // off once connected
+  delete process.env.SQUARE_REFRESH_TOKEN;
+
+  const good = await (await openConnect("?check")).text();
+  assert.ok(good.includes("fake.invalid Invalid refresh_token: [hidden]"));
+
+  process.env.SQUARE_APPLICATION_SECRET = "sq0csp-wrong";
+  const bad = await (await openConnect("?check")).text();
+  assert.ok(bad.includes("service.not_authorized Not Authorized"));
+  assert.ok(!bad.includes("sq0csp-wrong"));
+
+  for (let i = 0; i < 3; i++) await openConnect("?check");
+  assert.equal((await openConnect("?check")).status, 429);
+  assert.equal(square.calls.length, 5);
+});
+
+test("Square's token errors never repeat our login values", async () => {
+  delete process.env.SQUARE_REFRESH_TOKEN;
+  square.intercept = ({ body }) => ({
+    status: 401, errors: [{ code: "UNAUTHORIZED", detail: `bad ${body.client_secret} ${body.refresh_token || body.code}` }]
+  });
+  const text = await (await openConnect("?check")).text();
+  assert.ok(text.includes("UNAUTHORIZED bad [hidden] [hidden]"));
+  assert.ok(!text.includes("sq0csp-fake"));
 });
 
 test("the owner can connect, and the token is shown only after a working check", async () => {
   delete process.env.SQUARE_REFRESH_TOKEN;
-  const start = connect();
+  const start = await openConnect();
   assert.equal(start.status, 302);
   const target = new URL(start.headers.get("location"));
   assert.equal(target.origin + target.pathname, "https://connect.squareup.com/oauth2/authorize");
   assert.equal(target.searchParams.get("session"), "false");
   assert.equal(target.searchParams.get("scope"), SCOPES.join(" "));
-  assert.ok(!target.href.includes("fake-secret"));
+  assert.ok(!target.href.includes("sq0csp-fake"));
   const cookie = start.headers.get("set-cookie");
   assert.match(cookie, /HttpOnly; Secure; SameSite=Lax/);
 

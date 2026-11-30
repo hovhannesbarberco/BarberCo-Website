@@ -27,9 +27,19 @@ export const SCOPES = [
   "CUSTOMERS_WRITE"
 ];
 
+/** The Square settings, without any spaces or line breaks picked up when they were pasted. */
+export function settings() {
+  const read = (name) => (process.env[name] || "").trim();
+  return {
+    appId: read("SQUARE_APPLICATION_ID"),
+    appSecret: read("SQUARE_APPLICATION_SECRET"),
+    refreshToken: read("SQUARE_REFRESH_TOKEN")
+  };
+}
+
 export function isConnected() {
-  const env = process.env;
-  return Boolean(env.SQUARE_APPLICATION_ID && env.SQUARE_APPLICATION_SECRET && env.SQUARE_REFRESH_TOKEN);
+  const { appId, appSecret, refreshToken } = settings();
+  return Boolean(appId && appSecret && refreshToken);
 }
 
 export class SquareError extends Error {
@@ -66,17 +76,25 @@ async function send(method, path, body, accessToken) {
   } catch {
     throw new SquareError(0, [], path);
   }
-  if (!res.ok) throw new SquareError(res.status, data.errors, path);
+  if (!res.ok) throw new SquareError(res.status, path === "/oauth2/token" ? tokenErrors(data, body) : data.errors, path);
   return data;
+}
+
+/**
+ * /oauth2/token can answer with { type, message } instead of a list of errors. This also
+ * hides the login values we sent, in case the answer repeats them.
+ */
+function tokenErrors(data, sent) {
+  const list = Array.isArray(data?.errors) ? data.errors : [{ code: data?.type, detail: data?.message }];
+  const secrets = [sent.client_secret, sent.code, sent.refresh_token].filter(Boolean);
+  const hide = (text) => secrets.reduce((t, secret) => t.replaceAll(secret, "[hidden]"), String(text || ""));
+  return list.map((e) => ({ category: hide(e.category), code: hide(e.code), field: hide(e.field), detail: hide(e.detail) }));
 }
 
 /** POST /oauth2/token with the app's credentials. */
 export function obtainToken(body) {
-  return send("POST", "/oauth2/token", {
-    client_id: process.env.SQUARE_APPLICATION_ID,
-    client_secret: process.env.SQUARE_APPLICATION_SECRET,
-    ...body
-  });
+  const { appId, appSecret } = settings();
+  return send("POST", "/oauth2/token", { client_id: appId, client_secret: appSecret, ...body });
 }
 
 /** A 24-hour access token limited to SCOPES. */
@@ -94,7 +112,7 @@ let renewing = null;
 
 function accessToken() {
   if (saved && saved.expiresAt - Date.now() > RENEW_EARLY_MS) return Promise.resolve(saved.token);
-  renewing ??= newAccessToken(process.env.SQUARE_REFRESH_TOKEN)
+  renewing ??= newAccessToken(settings().refreshToken)
     .then((data) => {
       saved = { token: data.access_token, expiresAt: Date.parse(data.expires_at) || 0 };
       return saved.token;

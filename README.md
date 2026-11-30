@@ -81,8 +81,8 @@ How it works:
 The site connects with OAuth, not a personal access token. On Square's free plan, apps can only make "buyer-level" bookings, and the token's permissions decide the level. A personal access token has every permission, so Square would treat it as seller-level and refuse. For the same reason, never add `APPOINTMENTS_ALL_WRITE` to `SCOPES` in `api/_lib/square.mjs`. Buyer-level bookings also stop working if a service has a no-show or cancellation fee in Square.
 
 1. In the [Square Developer Console](https://developer.squareup.com/apps), signed in as the shop's Square owner, create an application. Switch it to **Production**, open **OAuth**, and set the redirect URL to `https://hovhannesbarberco.com/api/square/callback`.
-2. In the Vercel project's environment variables (Production only, Sensitive), add `SQUARE_APPLICATION_ID` (starts with `sq0idp-`) and `SQUARE_APPLICATION_SECRET` (starts with `sq0csp-`). Redeploy.
-3. Open `https://hovhannesbarberco.com/api/square/connect` and approve as the Square owner. The next page tests the connection and then shows the refresh token once.
+2. In the Vercel project's environment variables (Production only, Sensitive), add `SQUARE_APPLICATION_ID` (starts with `sq0idp-`) and `SQUARE_APPLICATION_SECRET` (starts with `sq0csp-`). Copy both from that same **OAuth** page, not the Credentials page, and don't use an access token. Redeploy. To test them without signing in, open `https://hovhannesbarberco.com/api/square/connect?check`.
+3. Open `https://hovhannesbarberco.com/api/square/connect` and approve as the Square owner within 10 minutes. The next page tests the connection and then shows the refresh token once. If it says `Not Authorized` at step 1, the secret is probably wrong.
 4. Add it in Vercel as `SQUARE_REFRESH_TOKEN` (Production only, Sensitive) and redeploy. This also turns the connect page off.
 
 The refresh token doesn't expire. If the connection is ever removed in Square, delete `SQUARE_REFRESH_TOKEN`, redeploy and repeat steps 3 and 4. Errors are in the Vercel project's logs.

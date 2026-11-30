@@ -35,12 +35,16 @@ export async function GET(request) {
     return page(400, "Square wasn't connected", "<p>The request wasn't approved on Square.</p>" + AGAIN);
   }
 
+  let step = "1 of 4 (exchanging the approval for a refresh token)";
   try {
     const granted = await obtainToken({ grant_type: "authorization_code", code: params.get("code") });
     // Test it the same way the booking API will use it, including the shop, barber and service IDs.
+    step = "2 of 4 (getting a limited access token)";
     const { access_token: token } = await newAccessToken(granted.refresh_token);
+    step = "3 of 4 (reading the booking settings)";
     const { business_booking_profile: profile = {} } =
       await square("GET", "/v2/bookings/business-booking-profile", null, token);
+    step = "4 of 4 (finding open times)";
     const from = Date.now() + 60 * 1000;
     const times = await searchTimes([...SERVICE_IDS][0], from, from + 14 * DAY, token);
 
@@ -52,8 +56,9 @@ export async function GET(request) {
       <code class="token">${escapeHtml(granted.refresh_token)}</code>
       <p>It works like a password, so don't share it or put it in the code. It's only shown here once. Close this page when you're done.</p>`);
   } catch (err) {
-    console.error("square connect:", err.message);
+    const details = `Step ${step}: ${err.message}`;
+    console.error("square connect:", details);
     return page(502, "Square approved, but the check failed",
-      `<p>Nothing was saved. Details (no secrets here, so this is safe to share):</p><p><code>${escapeHtml(err.message)}</code></p>` + AGAIN);
+      `<p>Nothing was saved. Details (no secrets here, so this is safe to share):</p><p><code>${escapeHtml(details)}</code></p>` + AGAIN);
   }
 }
