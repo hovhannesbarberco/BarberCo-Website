@@ -1302,6 +1302,256 @@ button { font: inherit; }
 @media (min-width: 768px) { .policy { grid-template-columns: 1fr 2fr; align-items: start; } }
 .policy h2 { font-size: clamp(1.85rem, 3.2vw, 2.5rem); color: var(--green); }
 
+/* ---------- On-site booking (booking.js) ---------- */
+
+/* Keep the scrollbar's space so the page doesn't shift. The color fills that space. */
+.booking-open { overflow: hidden; scrollbar-gutter: stable; background: var(--green-950); }
+
+.bk {
+  --bk-pad: clamp(1rem, 4vw, 2rem);
+  --bk-error: #8f2318;
+  width: 100%;
+  max-width: none;
+  height: 100vh;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--cream-50);
+  color: var(--brown);
+  overflow: hidden;
+}
+.bk[open] { display: flex; flex-direction: column; }
+.bk::backdrop { background: rgba(19, 29, 22, 0.74); }
+.bk [hidden] { display: none !important; }
+.bk [tabindex="-1"]:focus { outline: none; }
+.bk :focus-visible { outline-color: var(--gold-ink); }
+@media (min-width: 768px) {
+  .bk {
+    width: min(100% - 3rem, 860px);
+    height: auto;
+    max-height: min(780px, 100vh - 3rem);
+    margin: auto;
+    border: 1px solid var(--gold);
+    box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.7);
+  }
+}
+
+.bk__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0.85rem var(--bk-pad);
+  background: var(--green-900);
+  color: var(--cream);
+}
+.bk__img { flex: none; width: 56px; height: 56px; object-fit: cover; border: 1px solid var(--line-gold); }
+.bk__service { flex: 1; min-width: 0; }
+.bk__title { font-size: clamp(1.15rem, 4.4vw, 1.5rem); line-height: 1.2; }
+.bk__meta { margin: 0.35rem 0 0; font-size: var(--fs-14); font-weight: 500; line-height: 1.3; color: var(--gold-200); }
+.bk__close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(245, 236, 221, 0.32);
+  border-radius: 1px;
+  background: transparent;
+  color: inherit;
+}
+.bk__close svg { width: 20px; height: 20px; }
+.bk__close:hover { background: var(--cream); color: var(--green-900); }
+.bk__close:focus-visible { outline-color: var(--gold-200); }
+.bk__close:disabled { opacity: 0.4; cursor: default; }
+.bk__promise {
+  flex: none;
+  margin: 0;
+  padding: 0.6rem var(--bk-pad);
+  background: var(--cream-200);
+  border-bottom: 1px solid var(--line-dark);
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--green);
+}
+.bk__body {
+  flex: 1;
+  min-height: 0;
+  padding: clamp(1.25rem, 3vw, 2rem) var(--bk-pad) calc(clamp(1.5rem, 3vw, 2rem) + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.bk-small { margin: 0; font-size: var(--fs-14); line-height: 1.5; color: var(--brown-700); }
+.bk-link {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--green);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.bk-link:hover { color: var(--gold-ink); }
+.bk-alert {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--bk-error);
+  background: #fbeeea;
+  line-height: 1.5;
+  color: #5e170f;
+}
+.bk-alert p { margin: 0; }
+.bk-alert__links { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--sp-3); }
+.bk-alert__links a { display: inline-flex; align-items: center; min-height: 44px; }
+
+/* Step 1: calendar and times */
+.bk-pick { display: grid; gap: var(--sp-4); }
+.bk-alert:not([hidden]) + .bk-pick { margin-top: var(--sp-3); }
+@media (min-width: 768px) {
+  .bk-pick { grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: var(--sp-6); }
+}
+.bk-cal__nav { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.bk-cal__month { font-size: var(--fs-20); color: var(--green); }
+.bk-cal__arrow {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line-dark);
+  border-radius: 1px;
+  background: transparent;
+  color: var(--green);
+}
+.bk-cal__arrow svg { width: 20px; height: 20px; }
+.bk-cal__arrow:hover { border-color: var(--green); }
+.bk-cal__arrow:disabled { opacity: 0.3; border-color: var(--line-dark); cursor: default; }
+.bk-cal__week, .bk-cal__grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.bk-cal__week {
+  margin: 0.9rem 0 0.4rem;
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--brown-700);
+}
+.bk-cal__grid { grid-auto-rows: 44px; align-content: start; transition: opacity var(--dur-fast) var(--ease); }
+/* Room for six weeks, so the window doesn't change size between months. On phones the
+   times sit below the calendar, so keep them close instead. */
+@media (min-width: 768px) { .bk-cal__grid { min-height: calc(6 * 44px + 5 * 4px); } }
+.bk-cal[aria-busy="true"] .bk-cal__grid { opacity: 0.4; pointer-events: none; }
+.bk-day {
+  position: relative;
+  padding: 0;
+  border: 1px solid rgba(44, 69, 53, 0.4);
+  border-radius: 1px;
+  background: #fff;
+  color: var(--green);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.bk-day:hover { border-color: var(--green); background: var(--cream-200); }
+.bk-day:disabled { border-color: transparent; background: none; color: rgba(43, 26, 18, 0.42); font-weight: 400; cursor: default; }
+.bk-day[aria-pressed="true"] { border-color: var(--green); background: var(--green); color: var(--cream); }
+.bk-day.is-today::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--gold);
+}
+
+.bk-times__day { display: flex; align-items: center; min-height: 44px; font-size: var(--fs-20); color: var(--green); }
+.bk-times__part {
+  margin: 1.1rem 0 0.6rem;
+  font: 500 var(--fs-14)/1.4 var(--font-sans);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--gold-ink);
+}
+.bk-times__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); gap: 0.5rem; }
+.bk-times__status { display: grid; gap: var(--sp-2); justify-items: start; margin: 0; padding: 0.6rem 0; color: var(--brown-700); }
+.bk-times__status p { margin: 0; }
+.bk-slot {
+  min-height: 46px;
+  padding: 0 0.25rem;
+  border: 1px solid rgba(44, 69, 53, 0.5);
+  border-radius: 1px;
+  background: #fff;
+  color: var(--green);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.bk-slot:hover { border-color: var(--green); background: var(--green); color: var(--cream); }
+
+/* Step 2: details */
+.bk-details { display: grid; gap: var(--sp-2); max-width: 34rem; margin-inline: auto; }
+.bk-step-title { font-size: var(--fs-24); color: var(--green); }
+.bk-chosen {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 0.35rem 1rem;
+  border: 1px solid var(--gold);
+  background: var(--cream);
+}
+.bk-chosen__when { margin: 0; padding: 0.5rem 0; font-weight: 600; line-height: 1.4; color: var(--green); }
+.bk-form, .bk-fields { position: relative; display: grid; gap: var(--sp-2); min-width: 0; }
+.bk-fields { margin: 0; padding: 0; border: 0; }
+.bk-field { display: grid; gap: 0.35rem; }
+.bk-field label { font-weight: 500; line-height: 1.4; }
+.bk-field__optional, .bk-field__hint { font-weight: 400; color: var(--brown-700); }
+.bk-field__hint, .bk-field__error { margin: 0; font-size: var(--fs-14); line-height: 1.45; }
+.bk-field__error { font-weight: 500; color: var(--bk-error); }
+.bk-field input, .bk-field textarea {
+  width: 100%;
+  min-height: 48px;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid rgba(43, 26, 18, 0.58);
+  border-radius: 1px;
+  background: #fff;
+  color: var(--brown);
+  font: 400 var(--fs-16)/1.5 var(--font-sans); /* at least 16px, so iPhones don't zoom in */
+}
+.bk-field textarea { resize: vertical; }
+.bk-field [aria-invalid="true"] { border-color: var(--bk-error); box-shadow: inset 0 0 0 1px var(--bk-error); }
+.bk-fields:disabled { opacity: 0.6; }
+.bk-form .btn:disabled { opacity: 0.6; cursor: default; }
+.bk-extra { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+/* Step 3: done */
+.bk-done { display: grid; gap: var(--sp-2); justify-items: center; max-width: 30rem; margin: auto; text-align: center; }
+.bk-done p { margin: 0; }
+.bk-done__mark {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--gold);
+  border-radius: 50%;
+  background: var(--green);
+  color: var(--gold-200);
+}
+.bk-done__mark svg { width: 30px; height: 30px; }
+.bk-done__title { font-size: clamp(1.85rem, 6vw, 2.4rem); color: var(--green); }
+.bk-done__lede { color: var(--brown-700); }
+.bk-done__facts { width: 100%; margin: var(--sp-1) 0; border-top: 1px solid var(--line-dark); text-align: left; }
+.bk-done__facts > div { display: grid; grid-template-columns: 5rem 1fr; gap: var(--sp-2); padding: 0.75rem 0; border-bottom: 1px solid var(--line-dark); }
+.bk-done__facts dt { color: var(--brown-700); }
+.bk-done__facts dd { margin: 0; font-weight: 500; }
+
 /* ---------- Footer ---------- */
 
 .site-footer {

@@ -175,12 +175,30 @@
   function bookLink(s, cls, label) {
     var a = el("a", cls);
     var url = squareDirectUrl(s) || s.bookingUrl || (isHttpUrl(C.BOOKING_URL) ? C.BOOKING_URL.trim() : "");
+    // booking.js sets HBC_booking when on-site booking is switched on. The Square link
+    // stays on the button as a fallback, and for opening in a new tab.
+    var onSite = Boolean(window.HBC_booking && s.squareVariationId && url);
     a.appendChild(document.createTextNode(label));
-    a.appendChild(el("span", "sr-only", " " + s.name + (url ? " (opens in a new tab)" : "")));
+    a.appendChild(el("span", "sr-only", " " + s.name + (url && !onSite ? " (opens in a new tab)" : "")));
     if (url) {
       a.href = url;
       a.target = "_blank";
       a.rel = "noopener";
+      if (onSite) {
+        a.setAttribute("aria-haspopup", "dialog");
+        a.addEventListener("click", function (e) {
+          if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          var parts = priceParts(s);
+          window.HBC_booking.open({
+            id: s.squareVariationId,
+            name: s.name,
+            meta: [parts.price, parts.note, durationLabel(s)].filter(Boolean).join(" · "),
+            image: s.image,
+            squareUrl: url
+          });
+        });
+      }
     } else {
       // TODO: no Square link yet for this service (set bookingUrl in data/services.json
       // or BOOKING_URL in assets/js/config.js).

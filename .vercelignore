@@ -1,4 +1,6 @@
 # Kept in the repo, but not published on Vercel.
-# CNAME is only for GitHub Pages; the .md files are notes for whoever maintains the site.
+# CNAME is only for GitHub Pages; the .md files are notes for whoever maintains the site;
+# tests/ is only run on a computer.
 /CNAME
+/tests
 *.md

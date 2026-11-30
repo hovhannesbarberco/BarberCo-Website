@@ -13,6 +13,13 @@ window.HBC_CONFIG = {
   // and Hovhannes picked. Leave "" to let Square book any available barber.
   SQUARE_STAFF_TOKEN: "TMljDILHGs-W5UIt",
 
+  // Booking on this site (booking.js and /api/booking), instead of Square's page:
+  //   "on"   - every service's Book button opens the calendar here
+  //   "test" - only in a browser tab that has opened a page with ?booking=test
+  //            (for example /services?booking=test). Everyone else goes to Square.
+  //   "off"  - everyone goes to Square
+  ONSITE_BOOKING: "test",
+
   // Service data. The real file is written from Square; the sample is only a fallback.
   SERVICES_URL: "data/services.json",
   SERVICES_FALLBACK_URL: "data/services.sample.json",

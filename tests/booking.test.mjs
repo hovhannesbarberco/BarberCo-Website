@@ -1,0 +1,339 @@
+/* Booking API tests, run against a pretend Square: node --test tests/booking.test.mjs */
+import { afterEach, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { installFakeSquare } from "./fake-square.mjs";
+import { SERVICE_IDS, addMonths, shopDate, shopMidnight } from "../api/_lib/shop.mjs";
+import { SCOPES } from "../api/_lib/square.mjs";
+import { monthTimes } from "../api/_lib/bookings.mjs";
+import { GET as availability } from "../api/booking/availability.mjs";
+import { POST as book } from "../api/booking/book.mjs";
+import { GET as connect } from "../api/square/connect.mjs";
+import { GET as callback } from "../api/square/callback.mjs";
+
+const SITE = "https://hovhannesbarberco.com";
+const SERVICE = [...SERVICE_IDS][0];
+const DAY = 24 * 60 * 60 * 1000;
+
+let square;
+let visitor = 0;
+
+beforeEach(() => {
+  process.env.SQUARE_APPLICATION_ID = "fake-id";
+  process.env.SQUARE_APPLICATION_SECRET = "fake-secret";
+  process.env.SQUARE_REFRESH_TOKEN = "fake-refresh-token";
+  square = installFakeSquare();
+  visitor += 1; // a new visitor each test, so the limits don't carry over
+  console.error = () => {};
+});
+afterEach(() => square.uninstall());
+
+const headers = (extra = {}) => ({ host: "hovhannesbarberco.com", "x-real-ip": `10.0.0.${visitor}`, ...extra });
+
+async function getTimes(query) {
+  const res = await availability(new Request(`${SITE}/api/booking/availability?${new URLSearchParams(query)}`, { headers: headers() }));
+  return { status: res.status, body: await res.json(), res };
+}
+
+async function postBooking(body, extraHeaders = {}) {
+  const res = await book(new Request(`${SITE}/api/booking/book`, {
+    method: "POST",
+    headers: headers({ origin: SITE, "content-type": "application/json", ...extraHeaders }),
+    body: typeof body === "string" ? body : JSON.stringify(body)
+  }));
+  return { status: res.status, body: await res.json() };
+}
+
+/** An open time a few days from now. */
+function openTime(index = 0) {
+  const from = Date.now() + 3 * DAY;
+  return new Date(square.openTimes(from, from + 5 * DAY)[index]).toISOString();
+}
+
+const person = (extra = {}) => ({
+  service: SERVICE, startAt: openTime(), name: "Alex Rivera", phone: "(818) 555-0123", requestId: randomUUID(), ...extra
+});
+const callsTo = (path) => square.calls.filter((c) => c.path === path);
+
+/* ---------- Dates ---------- */
+
+test("shop dates use Pacific time, including when the clocks change", () => {
+  assert.equal(new Date(shopMidnight(2026, 12, 1)).toISOString(), "2026-12-01T08:00:00.000Z");
+  assert.equal(new Date(shopMidnight(2027, 7, 1)).toISOString(), "2027-07-01T07:00:00.000Z");
+  assert.equal(new Date(shopMidnight(2027, 3, 14)).toISOString(), "2027-03-14T08:00:00.000Z"); // clocks go forward at 2am
+  assert.equal(new Date(shopMidnight(2027, 3, 15)).toISOString(), "2027-03-15T07:00:00.000Z");
+  assert.equal(new Date(shopMidnight(2026, 11, 1)).toISOString(), "2026-11-01T07:00:00.000Z"); // clocks go back at 2am
+  assert.equal(new Date(shopMidnight(2026, 11, 2)).toISOString(), "2026-11-02T08:00:00.000Z");
+  assert.equal(shopDate(Date.parse("2026-12-01T07:59:00Z")), "2026-11-30");
+  assert.equal(addMonths("2026-11", 2), "2027-01");
+  assert.equal(addMonths("2026-11", 11), "2027-10");
+});
+
+test("every month in the next year is a search Square accepts", async () => {
+  const first = shopDate(Date.now()).slice(0, 7);
+  for (let i = 0; i <= 11; i++) {
+    const month = addMonths(first, i);
+    const days = await monthTimes(SERVICE, month);
+    for (const date of Object.keys(days)) assert.ok(date.startsWith(month), `${date} is in ${month}`);
+  }
+});
+
+/* ---------- Availability ---------- */
+
+test("availability groups open times by shop date and skips Tuesdays", async () => {
+  const month = addMonths(shopDate(Date.now()).slice(0, 7), 1);
+  const { status, body, res } = await getTimes({ service: SERVICE, month });
+  assert.equal(status, 200);
+  assert.equal(res.headers.get("cache-control"), "no-store");
+  assert.equal(body.month, month);
+  const dates = Object.keys(body.days);
+  assert.ok(dates.length > 20);
+  for (const date of dates) {
+    assert.notEqual(new Date(date + "T12:00:00Z").getUTCDay(), 2, `${date} is a Tuesday`);
+    for (const t of body.days[date]) assert.equal(shopDate(Date.parse(t)), date);
+  }
+});
+
+test("availability rejects unknown services and bad months without calling Square", async () => {
+  for (const query of [
+    { service: "NOPE" }, {}, { service: SERVICE, month: "2020-01" }, { service: SERVICE, month: "2099-01" },
+    { service: SERVICE, month: "2026-13" }, { service: SERVICE, month: "abc" }
+  ]) {
+    assert.equal((await getTimes(query)).status, 400, JSON.stringify(query));
+  }
+  assert.equal(square.calls.length, 0);
+});
+
+test("availability limits each visitor", async () => {
+  let last;
+  for (let i = 0; i < 61; i++) last = await getTimes({ service: "NOPE" });
+  assert.equal(last.status, 429);
+});
+
+/* ---------- Booking ---------- */
+
+test("booking creates the customer and an accepted booking with buyer-level fields only", async () => {
+  const request = person({ email: "alex@example.com", note: "Low  fade\nplease" });
+  const { status, body } = await postBooking(request);
+  assert.equal(status, 200);
+  assert.equal(body.status, "confirmed");
+  assert.equal(Date.parse(body.startAt), Date.parse(request.startAt));
+  assert.equal(square.customers.length, 1);
+  assert.deepEqual(
+    [square.customers[0].given_name, square.customers[0].family_name, square.customers[0].phone_number, square.customers[0].email_address],
+    ["Alex", "Rivera", "+18185550123", "alex@example.com"]);
+  assert.equal(square.bookings.length, 1);
+  assert.equal(square.bookings[0].customer_note, "Low fade please");
+});
+
+test("tokens are short-lived, limited to our scopes, and never include ALL_WRITE", async () => {
+  await postBooking(person());
+  for (const { body } of callsTo("POST /oauth2/token")) {
+    assert.deepEqual(body.scopes, SCOPES);
+    assert.equal(body.short_lived, true);
+  }
+  assert.ok(!SCOPES.includes("APPOINTMENTS_ALL_WRITE"));
+});
+
+test("a booking that needs approval is reported as pending", async () => {
+  square.policy = "REQUIRES_ACCEPTANCE";
+  assert.equal((await postBooking(person())).body.status, "pending");
+});
+
+test("returning customers are matched only when every detail agrees, and are never changed", async () => {
+  const existing = { id: "existing", given_name: "Alex", family_name: "Rivera", phone_number: "+18185550123", email_address: "alex@example.com" };
+  square.customers.push({ ...existing });
+
+  await postBooking(person({ name: "alex rivera", startAt: openTime(0) }));
+  assert.equal(square.bookings[0].customer_id, "existing");
+
+  await postBooking(person({ name: "Sam Rivera", startAt: openTime(1) }));
+  assert.notEqual(square.bookings[1].customer_id, "existing");
+
+  await postBooking(person({ email: "other@example.com", startAt: openTime(2) }));
+  assert.notEqual(square.bookings[2].customer_id, "existing");
+
+  assert.deepEqual(square.customers[0], existing);
+});
+
+test("a taken time returns slot_taken and creates nobody", async () => {
+  const request = person();
+  square.bookings.push({ start_at: request.startAt, status: "ACCEPTED", customer_id: "someone-else" });
+  const { status, body } = await postBooking(request);
+  assert.equal(status, 409);
+  assert.equal(body.error, "slot_taken");
+  assert.equal(square.customers.length, 0);
+});
+
+test("times in the past or off the schedule can't be booked", async () => {
+  const off = new Date(Date.parse(openTime()) + 7 * 60 * 1000).toISOString();
+  for (const startAt of ["2020-01-01T18:00:00Z", off]) {
+    assert.equal((await postBooking(person({ startAt }))).body.error, "slot_taken");
+  }
+  assert.equal(callsTo("POST /v2/bookings").length, 0);
+});
+
+test("losing a race for a time returns slot_taken", async () => {
+  const request = person();
+  square.intercept = ({ path }) => {
+    if (path === "POST /v2/customers") square.bookings.push({ start_at: request.startAt, status: "ACCEPTED", customer_id: "someone-else" });
+  };
+  const { status, body } = await postBooking(request);
+  assert.equal(status, 409);
+  assert.equal(body.error, "slot_taken");
+});
+
+test("a clear refusal from Square while the time is still open is 'unavailable'", async () => {
+  square.intercept = ({ path }) => path === "POST /v2/bookings" &&
+    { status: 403, errors: [{ code: "FORBIDDEN", detail: "Merchant subscription does not support write operations." }] };
+  const { status, body } = await postBooking(person());
+  assert.equal(status, 502);
+  assert.equal(body.error, "unavailable");
+});
+
+test("a lost answer is retried with the identical request and books once", async () => {
+  let first = true;
+  square.intercept = ({ path }) => {
+    if (path === "POST /v2/bookings" && first) { first = false; return "lost"; }
+  };
+  assert.equal((await postBooking(person())).body.status, "confirmed");
+  assert.equal(square.bookings.length, 1);
+  const sent = callsTo("POST /v2/bookings");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[0].body, sent[1].body);
+});
+
+test("an unconfirmed booking can be retried by the page without booking twice", async () => {
+  square.intercept = ({ path }) => (path === "POST /v2/bookings" ? "lost" : undefined);
+  const request = person();
+  const first = await postBooking(request);
+  assert.equal(first.status, 502);
+  assert.equal(first.body.error, "unconfirmed");
+
+  square.intercept = null;
+  const second = await postBooking({ ...request, retry: true });
+  assert.equal(second.status, 200);
+  assert.equal(second.body.status, "confirmed");
+  assert.equal(square.bookings.length, 1);
+  assert.equal(square.customers.length, 1);
+});
+
+test("if Square never got the first try, the retry books normally", async () => {
+  square.intercept = ({ path }) => (path === "POST /v2/bookings" ? "timeout" : undefined);
+  const request = person();
+  assert.equal((await postBooking(request)).body.error, "unconfirmed");
+  square.intercept = null;
+  assert.equal((await postBooking({ ...request, retry: true })).body.status, "confirmed");
+  assert.equal(square.bookings.length, 1);
+  assert.equal(square.customers.length, 1);
+});
+
+test("if Square can't be reached before booking, the answer is 'unavailable' on a first try", async () => {
+  square.intercept = ({ path }) => (path.endsWith("availability/search") ? "timeout" : undefined);
+  assert.equal((await postBooking(person())).body.error, "unavailable");
+  assert.equal((await postBooking(person({ retry: true }))).body.error, "unconfirmed");
+});
+
+test("bad details come back as field errors", async () => {
+  const { status, body } = await postBooking(person({ name: " ", phone: "555", email: "nope" }));
+  assert.equal(status, 400);
+  assert.deepEqual(Object.keys(body.fields).sort(), ["email", "name", "phone"]);
+  assert.equal(square.calls.length, 0);
+
+  const refused = await postBooking(person({ phone: "+1 (800) 555-0000" }));
+  assert.equal(refused.status, 400);
+});
+
+test("phone formats", async () => {
+  const cases = {
+    "818-555-0123": "+18185550123", "1 818 555 0123": "+18185550123", "+1 (818) 555.0123": "+18185550123",
+    "+374 91 123456": "+37491123456"
+  };
+  let i = 0;
+  for (const [typed, saved] of Object.entries(cases)) {
+    assert.equal((await postBooking(person({ phone: typed, startAt: openTime(i++) }))).status, 200, typed);
+    assert.equal(square.customers.at(-1).phone_number, saved);
+  }
+  for (const bad of ["118-555-0123", "818-055-0123", "8185550123456", "+374"]) {
+    assert.ok((await postBooking(person({ phone: bad }))).body.fields?.phone, bad);
+  }
+});
+
+test("bots, other websites and junk are rejected before Square is called", async () => {
+  assert.equal((await postBooking(person({ extra: "spam" }))).body.error, "rejected");
+  assert.equal((await postBooking(person(), { origin: "https://evil.example" })).status, 403);
+  assert.equal((await postBooking(person(), { "content-type": "text/plain" })).status, 403);
+  assert.equal((await postBooking("{nope")).status, 400);
+  assert.equal((await postBooking("null")).status, 400);
+  assert.equal((await postBooking(person({ note: "x".repeat(5000) }))).status, 400);
+  assert.equal((await postBooking(person({ service: "NOPE" }))).status, 400);
+  assert.equal(square.calls.length, 0);
+});
+
+test("booking attempts are limited per visitor", async () => {
+  let last;
+  for (let i = 0; i < 9; i++) last = await postBooking(person({ extra: "spam" }));
+  assert.equal(last.status, 429);
+});
+
+test("a revoked token is replaced automatically", async () => {
+  await getTimes({ service: SERVICE });
+  square.tokens.clear();
+  assert.equal((await getTimes({ service: SERVICE })).status, 200);
+});
+
+test("without the Square settings, nothing is called", async () => {
+  delete process.env.SQUARE_REFRESH_TOKEN;
+  assert.equal((await getTimes({ service: SERVICE })).status, 503);
+  assert.equal((await postBooking(person())).status, 503);
+  assert.equal(square.calls.length, 0);
+});
+
+/* ---------- Connecting Square ---------- */
+
+test("connecting is switched off once Square is connected or before the app is set up", async () => {
+  assert.equal(connect().status, 403);
+  assert.equal((await callback(new Request(`${SITE}/api/square/callback?code=good-code`))).status, 403);
+  delete process.env.SQUARE_REFRESH_TOKEN;
+  delete process.env.SQUARE_APPLICATION_SECRET;
+  assert.equal(connect().status, 503);
+  assert.equal(square.calls.length, 0);
+});
+
+test("the owner can connect, and the token is shown only after a working check", async () => {
+  delete process.env.SQUARE_REFRESH_TOKEN;
+  const start = connect();
+  assert.equal(start.status, 302);
+  const target = new URL(start.headers.get("location"));
+  assert.equal(target.origin + target.pathname, "https://connect.squareup.com/oauth2/authorize");
+  assert.equal(target.searchParams.get("session"), "false");
+  assert.equal(target.searchParams.get("scope"), SCOPES.join(" "));
+  assert.ok(!target.href.includes("fake-secret"));
+  const cookie = start.headers.get("set-cookie");
+  assert.match(cookie, /HttpOnly; Secure; SameSite=Lax/);
+
+  const state = target.searchParams.get("state");
+  const back = (query, sent = cookie.split(";")[0]) =>
+    callback(new Request(`${SITE}/api/square/callback?${new URLSearchParams(query)}`, { headers: { cookie: sent } }));
+
+  // Wrong or missing state, declined, and a bad code never show a token.
+  for (const res of [
+    await back({ code: "good-code", state: "wrong" }), await back({ code: "good-code", state }, "x=1"),
+    await back({ code: "good-code" }, "hbc_square_state="), await back({ error: "access_denied", state }), await back({ code: "bad", state })
+  ]) {
+    assert.ok(res.status >= 400);
+    assert.ok(!(await res.text()).includes("fake-refresh-token"));
+  }
+
+  // A check that fails (for example, the wrong Square account) doesn't show one either.
+  square.intercept = ({ path }) => path.endsWith("availability/search") && { status: 400, errors: [{ code: "NOT_FOUND", detail: "<location>" }] };
+  const failed = await (await back({ code: "good-code", state })).text();
+  assert.ok(!failed.includes("fake-refresh-token"));
+  assert.ok(failed.includes("&lt;location&gt;"));
+
+  square.intercept = null;
+  const ok = await back({ code: "good-code", state });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get("cache-control"), "no-store");
+  assert.ok((await ok.text()).includes("fake-refresh-token"));
+});
