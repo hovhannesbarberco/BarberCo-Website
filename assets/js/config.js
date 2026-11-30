@@ -18,7 +18,7 @@ window.HBC_CONFIG = {
   //   "test" - only in a browser tab that has opened a page with ?booking=test
   //            (for example /services?booking=test). Everyone else goes to Square.
   //   "off"  - everyone goes to Square
-  ONSITE_BOOKING: "test",
+  ONSITE_BOOKING: "on",
 
   // Service data. The real file is written from Square; the sample is only a fallback.
   SERVICES_URL: "data/services.json",

@@ -96,7 +96,7 @@ In the code:
 - **Each phone number:** 5 bookings a day. After that, customers are asked to call.
 - **The whole shop:** 15 bookings an hour and 40 a day, plus 300 calendar searches a minute. After that, customers can book on Square or call. Change the booking limits at the top of `api/booking/book.mjs`.
 - **Bad requests:** requests from other websites, oversized requests, links in the name or note, and a hidden field only bots fill in are all refused.
-- **Pages:** the security headers in `vercel.json` limit which scripts can run, where the page can send data, and who can embed the site. If you change an inline script in the HTML, update its `sha256-` hash there too (a test checks this). New outside services must be added there as well.
+- **Pages:** the security headers in `vercel.json` limit which scripts can run, where the page can send data, and who can embed the site. If you change an inline script in the HTML, update its `sha256-` hash there too (a test checks this). New outside services must be added there as well. **After changing the headers, also update the date in the comment at the top of both HTML pages.** Otherwise, browsers with a saved copy of a page keep its old headers, because Vercel doesn't resend them when the page hasn't changed.
 
 These limits are kept in memory for each server instance, so they aren't exact and they reset when the instance does. The Vercel Firewall rule works alongside them and stops repeat requests before they reach the code. Hobby includes one rate-limit rule. Its counts are kept per Vercel region. Set it up in the project's **Firewall**:
 
