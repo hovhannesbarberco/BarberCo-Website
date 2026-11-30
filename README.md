@@ -6,7 +6,7 @@ A static site: plain HTML, CSS and JavaScript, with no build step. Upload the fo
 
 ## Preview locally
 
-The service menu is loaded with `fetch()`, so open the site through a local web server, not by double-clicking the file. Links use clean URLs (`/services`, not `services.html`), which GitHub Pages supports, so use a server that does too:
+The service menu is loaded with `fetch()`, so open the site through a local web server, not by double-clicking the file. Links use clean URLs (`/services`, not `services.html`). GitHub Pages supports them automatically and Vercel supports them through `vercel.json`, so use a local server that does too:
 
 ```bash
 # from this folder
@@ -20,6 +20,18 @@ npx serve .
 
 GitHub Pages on the barber's own repo (`hovhannesbarberco/BarberCo-Website`), branch `main`, folder `/`. Pushing to `main` updates the live site within a minute or two. The `CNAME` file holds the custom domain: don't delete it. DNS is at Namecheap: four A records for `@` pointing to GitHub's addresses (185.199.108–111.153), and a CNAME `www` → `hovhannesbarberco.github.io`.
 
+### Moving to Vercel
+
+The live domain stays on GitHub Pages until the Vercel version has been tested and the DNS is switched. The repo works on both. GitHub Pages doesn't use these two files:
+
+- `vercel.json`
+  - `framework: null`: plain static site, no framework (Vercel's "Other" preset).
+  - `cleanUrls: true`: serves `services.html` at `/services` and redirects `/services.html` there. Without it, every `/services` link is a 404 on Vercel.
+  - `trailingSlash: false`: redirects `/services/` to `/services`. The pages use relative paths (`assets/...`, `data/...`), which would break at `/services/`.
+- `.vercelignore`: keeps `CNAME` and the `.md` files off the published Vercel site.
+
+Keep GitHub Pages on and `CNAME` in place until the domain and HTTPS work on Vercel. Never commit secrets such as a Square access token: this repo is public. They belong in Vercel's environment variables.
+
 ## Files
 
 | Path | What it is |
@@ -32,6 +44,7 @@ GitHub Pages on the barber's own repo (`hovhannesbarberco/BarberCo-Website`), br
 | `assets/js/services.js` | Renders the menu from the service data |
 | `data/services.json` | **Real service data from Square**: name, price, duration, description and per-service `bookingUrl` |
 | `data/services.sample.json` | Placeholder data, used only while `services.json` is missing |
+| `vercel.json`, `.vercelignore` | Vercel settings (see Hosting) |
 | `assets/img/` | Logo badge, monogram, favicons and social image. Photos go in `assets/img/photos/` (see the README there) |
 
 ## How booking works
